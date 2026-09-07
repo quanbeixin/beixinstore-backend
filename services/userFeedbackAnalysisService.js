@@ -580,7 +580,7 @@ function fallbackChineseQuestionForFastPath(sourceText) {
   return fallbackChineseQuestion(source) || source
 }
 
-function fallbackEnglishReplyForFastPath(sourceText, analyzedEnText) {
+async function fallbackEnglishReplyForFastPath(sourceText, analyzedEnText) {
   const source = normalizeText(sourceText)
   if (!source) return ''
 
@@ -590,6 +590,9 @@ function fallbackEnglishReplyForFastPath(sourceText, analyzedEnText) {
   }
   if (looksLikeEnglish(candidate)) return candidate
   if (looksLikeEnglish(source) && !isMostlyChinese(source)) return source
+
+  const translated = await translateToEnglish(source)
+  if (looksLikeEnglish(translated)) return translated
 
   return 'Thanks for your feedback. We will review it and get back to you soon.'
 }
@@ -793,7 +796,7 @@ async function analyzeFeedback(feedback) {
 
   if (!hasAiCapability()) {
     heuristic.user_question_cn = fallbackChineseQuestionForFastPath(feedbackQuestionTranslationSourceText)
-    heuristic.ai_reply_en = fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
+    heuristic.ai_reply_en = await fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
     return heuristic
   }
 
@@ -821,7 +824,7 @@ async function analyzeFeedback(feedback) {
           preview: normalizeText(response?.content, 400),
         })
         heuristic.user_question_cn = fallbackChineseQuestionForFastPath(feedbackQuestionTranslationSourceText)
-        heuristic.ai_reply_en = fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
+        heuristic.ai_reply_en = await fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
         return heuristic
       }
       if (isFeedbackAiDebugEnabled()) {
@@ -856,7 +859,7 @@ async function analyzeFeedback(feedback) {
       categoryOptions,
     })
     const normalizedAiReply = policyReply || aiReply
-    const normalizedAiReplyEn = fallbackEnglishReplyForFastPath(normalizedAiReply, parsed.ai_reply_en)
+    const normalizedAiReplyEn = await fallbackEnglishReplyForFastPath(normalizedAiReply, parsed.ai_reply_en)
 
     return {
       ai_category: categoryOverride.aiPrimaryCategory,
@@ -881,7 +884,7 @@ async function analyzeFeedback(feedback) {
       heuristic.ai_reply = fallbackPolicyReply
     }
     heuristic.user_question_cn = fallbackChineseQuestionForFastPath(feedbackQuestionTranslationSourceText)
-    heuristic.ai_reply_en = fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
+    heuristic.ai_reply_en = await fallbackEnglishReplyForFastPath(heuristic.ai_reply, heuristic.ai_reply_en)
     return heuristic
   }
 }
