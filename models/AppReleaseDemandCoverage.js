@@ -249,6 +249,7 @@ const AppReleaseDemandCoverage = {
     const pageSize = Math.min(Math.max(toPositiveInt(filters.pageSize) || 20, 1), 100)
     const keyword = normalizeText(filters.keyword, 120)
     const status = normalizeText(filters.status, 32).toUpperCase()
+    const sortOrder = String(filters.sort_order || '').trim().toLowerCase() === 'desc' ? 'DESC' : 'ASC'
     const conditions = ['COALESCE(d.requires_app_release, 0) = 1']
     const params = []
     if (keyword) {
@@ -272,8 +273,32 @@ const AppReleaseDemandCoverage = {
            DATE_FORMAT(d.expected_release_date, '%Y-%m-%d') AS expected_release_date
          FROM work_demands d
          LEFT JOIN users u ON u.id = d.owner_user_id
+         LEFT JOIN (
+           SELECT
+             latestReleases.related_demand_id,
+             CASE
+               WHEN SUM(latestReleases.release_status = 'PENDING_PLAN') > 0 THEN 1
+               WHEN SUM(latestReleases.release_status = 'QUEUED') > 0 THEN 2
+               WHEN SUM(latestReleases.release_status = 'CANCELLED') > 0 THEN 3
+               WHEN SUM(latestReleases.release_status <> 'LISTED') > 0 THEN 4
+               ELSE 5
+             END AS sort_rank
+           FROM (
+             SELECT avr.related_demand_id, avr.matrix_package_id, avr.release_status
+             FROM app_version_releases avr
+             INNER JOIN (
+               SELECT related_demand_id, matrix_package_id, MAX(id) AS latest_id
+               FROM app_version_releases
+               WHERE deleted_at IS NULL
+                 AND COALESCE(related_demand_id, '') <> ''
+               GROUP BY related_demand_id, matrix_package_id
+             ) latest ON latest.latest_id = avr.id
+           ) latestReleases
+           GROUP BY latestReleases.related_demand_id
+         ) releaseSort ON releaseSort.related_demand_id = d.id
          WHERE ${whereSql}
          ORDER BY
+           COALESCE(releaseSort.sort_rank, 0) ${sortOrder},
            CASE WHEN d.expected_release_date IS NULL THEN 1 ELSE 0 END ASC,
            d.expected_release_date DESC,
            d.updated_at DESC,
