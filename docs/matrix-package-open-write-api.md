@@ -207,10 +207,10 @@ curl -X POST "http://39.97.253.194/api/open/matrix-packages/update-fields" \
       "frontend": {
         "appVersion": "1.0.3",
         "appConsoleUrl": "https://play.google.com/console/...",
-        "prodH5Url": "https://vimi.app.vimi.art",
-        "testH5Url": "https://vimi-itest.a1aws.geesdev.com",
-        "prodTrackingUrl": "https://vimi.data.app.vimi.art",
-        "testTrackingUrl": "https://vimi.test-data.app.vimi.art"
+        "prodH5Url": "https://storylume.app.storylume.com",
+        "testH5Url": "https://storylume-itest.a1aws.geesdev.com",
+        "prodTrackingUrl": "https://data.app.storylume.com",
+        "testTrackingUrl": "https://aws-test-data.geesdev.com"
       },
       "operation": {
         "prodGooglePlatformAppId": "1:xxx:android:xxx",

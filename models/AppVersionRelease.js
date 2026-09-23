@@ -324,6 +324,12 @@ function buildMergeRemark(target = {}) {
   return `该版本已合并至${targetLabel}版本申请`
 }
 
+function buildImportedRemark(source = {}) {
+  const sourceLabel = normalizeText(source.app_version || source.release_request_no || `记录${source.id || ''}`, 255)
+  const sourceRemark = normalizeText(source.remark, 1000)
+  return sourceRemark ? `【${sourceLabel}版本备注信息】：${sourceRemark}` : ''
+}
+
 function buildWhere(filters = {}) {
   const clauses = ['avr.deleted_at IS NULL']
   const params = []
@@ -785,7 +791,22 @@ const AppVersionRelease = {
   async getVersionInfoByReleaseId(id) {
     const releaseId = toPositiveInt(id)
     if (!releaseId) return null
-    const [rows] = await pool.query(
+    const [releaseRows] = await pool.query(
+      `SELECT
+         id,
+         matrix_package_id,
+         app_version,
+         release_status
+       FROM app_version_releases
+       WHERE id = ? AND deleted_at IS NULL
+       LIMIT 1`,
+      [releaseId],
+    )
+    const release = releaseRows[0]
+    if (!release) return null
+
+    const [[rows], [listedRows]] = await Promise.all([
+      pool.query(
       `SELECT
          mpv.id,
          mpv.matrix_package_id,
@@ -800,8 +821,38 @@ const AppVersionRelease = {
        WHERE avr.id = ? AND avr.deleted_at IS NULL
        LIMIT 1`,
       [releaseId],
-    )
+      ),
+      pool.query(
+        `SELECT
+           avr.id AS release_id,
+           avr.app_version,
+           DATE_FORMAT(avr.listed_at, '%Y-%m-%d %H:%i:%s') AS listed_at,
+           DATE_FORMAT(avr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+           mpv.version_number,
+           mpv.version_info
+         FROM app_version_releases avr
+         INNER JOIN matrix_package_versions mpv
+           ON mpv.matrix_package_id = avr.matrix_package_id
+          AND mpv.version_number = avr.app_version
+         WHERE avr.matrix_package_id = ?
+           AND avr.release_status = 'LISTED'
+           AND avr.deleted_at IS NULL
+         ORDER BY
+           CASE WHEN avr.listed_at IS NULL THEN 1 ELSE 0 END ASC,
+           avr.listed_at DESC,
+           avr.updated_at DESC,
+           avr.id DESC`,
+        [release.matrix_package_id],
+      ),
+    ])
     const row = rows[0]
+    const currentVersion = String(release.app_version || '').trim().toLowerCase()
+    const listedIndex = listedRows.findIndex((item) => Number(item.release_id) === Number(releaseId))
+    const baseline = listedRows.find((item, index) => {
+      if (String(item.version_number || '').trim().toLowerCase() === currentVersion) return false
+      if (release.release_status === 'LISTED' && listedIndex >= 0) return index > listedIndex
+      return true
+    })
     return row
       ? {
           id: Number(row.id),
@@ -810,6 +861,11 @@ const AppVersionRelease = {
           version_info: row.version_info || '',
           created_at: row.created_at || null,
           updated_at: row.updated_at || null,
+          comparison: {
+            has_baseline: Boolean(baseline),
+            baseline_version_number: baseline?.version_number || '',
+            baseline_version_info: baseline?.version_info || '',
+          },
         }
       : null
   },
@@ -1067,20 +1123,28 @@ const AppVersionRelease = {
       }
 
       const operator = await resolveUserInfo(userId)
-      const mergedRemarkLine = buildMergeRemark(target)
-      const nextRemark = current.remark
-        ? `${current.remark}\n${mergedRemarkLine}`
-        : mergedRemarkLine
+      const mergedRemarkLine = buildImportedRemark(current)
+      const targetRemark = normalizeText(target.remark, 1000)
+      const nextTargetRemark = mergedRemarkLine && !targetRemark.includes(mergedRemarkLine)
+        ? normalizeText([targetRemark, mergedRemarkLine].filter(Boolean).join('\n'), 1000)
+        : targetRemark
+      const mergeRemarkLine = buildMergeRemark(target)
+      const currentRemark = normalizeText(current.remark, 1000)
+      const nextCurrentRemark = currentRemark.includes(mergeRemarkLine)
+        ? currentRemark
+        : normalizeText([currentRemark, mergeRemarkLine].filter(Boolean).join('\n'), 1000)
       const operationSummary = `同步发版申请至 ${normalizeText(target.release_request_no || target.app_version || `记录${target.id}`, 120)}${shouldSyncPreviousReleaseInfo ? '' : '（未同步前序发版）'}`
 
-      if (shouldSyncPreviousReleaseInfo) {
+      if (shouldSyncPreviousReleaseInfo || nextTargetRemark !== targetRemark) {
         await conn.query(
           `UPDATE app_version_releases
            SET previous_release_info = ?,
+               remark = ?,
                updated_by = ?
            WHERE id = ? AND deleted_at IS NULL`,
           [
-            normalizeText(current.previous_release_info, 255) || null,
+            shouldSyncPreviousReleaseInfo ? (normalizeText(current.previous_release_info, 255) || null) : target.previous_release_info || null,
+            nextTargetRemark || null,
             userId || null,
             normalizedTargetReleaseId,
           ],
@@ -1099,7 +1163,7 @@ const AppVersionRelease = {
              updated_by = ?
          WHERE id = ? AND deleted_at IS NULL`,
         [
-          nextRemark || null,
+          nextCurrentRemark || null,
           operationSummary,
           toPositiveInt(userId) || null,
           operator.name || null,

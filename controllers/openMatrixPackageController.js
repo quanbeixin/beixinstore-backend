@@ -248,11 +248,10 @@ function buildGeneratedH5Values(row) {
 }
 
 function buildGeneratedTrackingValues(row) {
-  const packageName = normalizeH5PackageName(row?.package_name)
   const domain = normalizeH5Domain(row?.domain_info)
   return {
-    prodTrackingUrl: packageName && domain ? `https://${packageName}.data.app.${domain}` : '',
-    testTrackingUrl: packageName && domain ? `https://${packageName}.test-data.app.${domain}` : '',
+    prodTrackingUrl: domain ? `https://data.app.${domain}` : '',
+    testTrackingUrl: 'https://aws-test-data.geesdev.com',
   }
 }
 

@@ -1,0 +1,115 @@
+# 交付清单
+
+- 生成时间：2026-08-26T04:06:06.399Z
+- MySQL 版本：8.0.36
+- 基础表数量：85
+- 存储过程/函数：PROCEDURE:sp_add_column_if_missing, PROCEDURE:sp_add_index_if_missing
+- 后端提交：9552ae2cc1a3f246d564528d9de0c0f99c9e7a71（生成时工作区有未提交改动）
+- 前端提交：8fc57f1914ef5063fd3c56aa45a723d878ac6d40（生成时工作区有未提交改动）
+- 生成时验证：仅静态检查，未执行数据库导入和应用启动验证
+
+## 核心初始化数据
+
+- config_dict_types: 26 行
+- config_dict_items: 197 行
+- roles: 7 行
+- permissions: 58 行
+- role_permissions: 169 行
+- work_item_types: 5 行
+- bug_workflow_transitions: 11 行
+- efficiency_factor_settings: 12 行
+- notification_config: 10 行
+
+## 可选模板数据
+
+- project_templates: 5 行
+- wf_process_templates: 25 行
+- wf_process_template_nodes: 862 行
+
+## 结构表清单
+
+- agent_configs
+- agent_execution_logs
+- app_version_releases
+- bug_assignees
+- bug_attachments
+- bug_change_logs
+- bug_comment_attachments
+- bug_saved_views
+- bug_status_logs
+- bug_watchers
+- bug_workflow_transitions
+- bugs
+- config_dict_items
+- config_dict_types
+- culture_push_configs
+- culture_push_logs
+- demand_saved_views
+- demand_score_records
+- demand_score_slots
+- demand_score_subjects
+- demand_score_tasks
+- demand_value_review_logs
+- demand_value_review_participant_scores
+- demand_value_review_participants
+- demand_value_reviews
+- departments
+- developer_accounts
+- efficiency_factor_settings
+- feedback_ai_prompt_configs
+- feishu_user_bindings
+- feishu_user_snapshots
+- matrix_package_delivery_platforms
+- matrix_package_production_nodes
+- matrix_package_review_plans
+- matrix_package_side_notes
+- matrix_package_versions
+- matrix_packages
+- menu_visibility_rules
+- node_status_logs
+- notification_config
+- notification_logs
+- notification_rule_receivers
+- notification_rules
+- notification_send_control
+- notification_template_files
+- notification_templates
+- notification_trigger_cursor
+- permissions
+- pm_activity_logs
+- pm_bugs
+- pm_project_members
+- pm_projects
+- pm_requirements
+- pm_user_business_lines
+- pm_workflow_instance_nodes
+- pm_workflow_instances
+- pm_workflow_operation_logs
+- pm_workflow_template_nodes
+- pm_workflow_templates
+- project_members
+- project_templates
+- role_permissions
+- roles
+- schema_migrations
+- task_collaborators
+- user_change_logs
+- user_departments
+- user_feedback
+- user_preferences
+- user_roles
+- users
+- wf_process_actions
+- wf_process_instance_nodes
+- wf_process_instances
+- wf_process_tasks
+- wf_process_template_nodes
+- wf_process_templates
+- work_demand_communications
+- work_demand_phases
+- work_demands
+- work_item_types
+- work_log_daily_entries
+- work_log_daily_plans
+- work_logs
+- work_overtime_records

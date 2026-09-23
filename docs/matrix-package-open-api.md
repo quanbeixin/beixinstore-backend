@@ -286,8 +286,8 @@ curl \
 |------|-------------|------|
 | `prodH5Url` | H5生产环境 | 优先返回人工或开放接口写入值，否则按 `https://[域名前缀].app.[域名]` 自动生成 |
 | `testH5Url` | H5测试环境 | 优先返回人工或开放接口写入值，否则按 `https://[域名前缀]-itest.a1aws.geesdev.com` 自动生成 |
-| `prodTrackingUrl` | 生产环境埋点地址 | 优先返回人工或开放接口写入值，否则按 `https://[域名前缀].data.app.[域名]` 自动生成 |
-| `testTrackingUrl` | 测试环境埋点地址 | 优先返回人工或开放接口写入值，否则按 `https://[域名前缀].test-data.app.[域名]` 自动生成 |
+| `prodTrackingUrl` | 生产环境埋点地址 | 优先返回人工或开放接口写入值，否则按 `https://data.app.[域名]` 自动生成 |
+| `testTrackingUrl` | 测试环境埋点地址 | 优先返回人工或开放接口写入值，否则返回固定地址 `https://aws-test-data.geesdev.com` |
 
 每个模块除 `description/value` 外，还会返回：
 

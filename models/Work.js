@@ -8568,6 +8568,7 @@ const Work = {
         job_level_name: row.job_level_name || row.job_level || '-',
         filled_days: Number(row.filled_days ?? row.recorded_days ?? 0),
         item_count: Number(row.item_count || 0),
+        demand_bug_rate_count: Number(row.demand_bug_rate_count || 0),
         owner_required_item_count: Number(row.owner_required_item_count || 0),
         owner_estimate_covered_item_count: Number(row.owner_estimate_covered_item_count || 0),
         owner_estimate_missing_item_count: Number(row.owner_estimate_missing_item_count || 0),
@@ -9445,6 +9446,7 @@ const Work = {
         memberAggByUser.set(userId, {
           actual_filled_days_set: new Set(),
           demand_ids: new Set(),
+          demand_bug_rate_ids: new Set(),
           item_scope_keys: new Set(),
           item_count: 0,
           owner_required_item_count: 0,
@@ -9590,6 +9592,9 @@ const Work = {
       }
 
       if (row.demand_id) memberAgg.demand_ids.add(String(row.demand_id))
+      if (row.demand_id && Number(row.actual_hours || 0) > 0) {
+        memberAgg.demand_bug_rate_ids.add(String(row.demand_id))
+      }
       memberAgg.item_scope_keys.add(row.demand_id ? `DEMAND:${row.demand_id}` : `NO_DEMAND#${logId}`)
       memberAgg.unestimated_item_count += Number(row.owner_pending || 0)
     })
@@ -9797,6 +9802,7 @@ const Work = {
         recorded_days: recordedDays,
         workday_count: workdayCountPerMember,
         demand_count: Number((aggRow.demand_ids && aggRow.demand_ids.size) || 0),
+        demand_bug_rate_count: Number((aggRow.demand_bug_rate_ids && aggRow.demand_bug_rate_ids.size) || 0),
         item_count: itemCount,
         item_scope_count: Number((aggRow.item_scope_keys && aggRow.item_scope_keys.size) || 0),
         owner_required_item_count: ownerRequiredItemCount,
