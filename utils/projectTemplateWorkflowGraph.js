@@ -209,6 +209,8 @@ function filterTemplateGraphByParticipantRoles(templateGraph, participantRoles =
   const allNodes = Array.isArray(normalizedGraph.nodes) ? normalizedGraph.nodes : []
   const allEdges = Array.isArray(normalizedGraph.edges) ? normalizedGraph.edges : []
   const keptNodes = allNodes.filter((node) => {
+    if (node.node_key === 'JOINT_DEBUG' &&
+      !(demandRoleSet.has('FRONTEND_DEV') && demandRoleSet.has('BACKEND_DEV'))) return false
     const nodeRoles = normalizeParticipantRoles(node?.participant_roles)
     if (nodeRoles.length === 0) return true
     return nodeRoles.some((role) => demandRoleSet.has(role))
@@ -252,16 +254,24 @@ function filterTemplateGraphByParticipantRoles(templateGraph, participantRoles =
         continue
       }
 
-      const currentNode = allNodes.find((item) => item?.node_key === currentKey)
-      // Only allow bridge-through for structural/system nodes (e.g. parallel split/join).
-      // Business task nodes removed by role filtering should break the path instead of
-      // being transparently bypassed, otherwise graph becomes over-connected and noisy.
-      if (!isSystemNodeType(currentNode?.node_type)) {
-        continue
-      }
-
+      // Removed roles skip their tasks while preserving downstream dependencies.
       queue.push(...(outgoingMap.get(currentKey) || []))
     }
+  })
+
+  // Bypassing an absent branch can introduce shortcuts already covered by a
+  // longer retained path. Keep the dependency without drawing redundant edges.
+  const reducedEdges = nextEdges.filter((edge) => {
+    const queue = nextEdges.filter((item) => item.from === edge.from && item.to !== edge.to).map((item) => item.to)
+    const visited = new Set([edge.from])
+    while (queue.length > 0) {
+      const key = queue.shift()
+      if (key === edge.to) return false
+      if (visited.has(key)) continue
+      visited.add(key)
+      queue.push(...nextEdges.filter((item) => item.from === key).map((item) => item.to))
+    }
+    return true
   })
 
   const entryNodeKey =
@@ -275,9 +285,6 @@ function filterTemplateGraphByParticipantRoles(templateGraph, participantRoles =
         visited.add(currentKey)
         if (keptKeySet.has(currentKey)) return false
 
-        const currentNode = allNodes.find((item) => item?.node_key === currentKey)
-        if (!isSystemNodeType(currentNode?.node_type)) continue
-
         queue.push(...(incomingMap.get(currentKey) || []))
       }
       return true
@@ -287,7 +294,7 @@ function filterTemplateGraphByParticipantRoles(templateGraph, participantRoles =
     schema_version: normalizedGraph.schema_version || 2,
     entry_node_key: entryNodeKey,
     nodes: keptNodes,
-    edges: nextEdges,
+    edges: reducedEdges,
   })
 }
 
