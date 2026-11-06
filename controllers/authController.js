@@ -117,6 +117,13 @@ const register = async (req, res) => {
   const { username, password, confirmPassword, email } = req.body
   const realName = normalizeRealName(req.body.real_name)
 
+  if (!/^\p{Script=Han}{2,32}$/u.test(realName)) {
+    return res.status(400).json({ success: false, message: '真实姓名必须为 2-32 个中文汉字' })
+  }
+  if (typeof email !== 'string' || !email.trim()) {
+    return res.status(400).json({ success: false, message: '邮箱不能为空' })
+  }
+
   if (!username || !realName || !password || !confirmPassword) {
     return res.status(400).json({ success: false, message: '用户名、真实姓名、密码和确认密码不能为空' })
   }

@@ -185,6 +185,12 @@ const createUser = async (req, res) => {
   const { username, password, email, department_id, role_ids, status_code, include_in_metrics } = req.body
   const realName = normalizeRealName(req.body.real_name)
   const normalizedEmail = normalizeEmail(email)
+  if (!/^\p{Script=Han}{2,32}$/u.test(realName)) {
+    return res.status(400).json({ success: false, message: '真实姓名必须为 2-32 个中文汉字' })
+  }
+  if (!normalizedEmail) {
+    return res.status(400).json({ success: false, message: '邮箱不能为空' })
+  }
   const jobLevel = normalizeOptionalDictCode(req.body.job_level)
 
   if (!username || !password || !realName) {
