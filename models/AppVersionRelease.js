@@ -1,4 +1,5 @@
 const pool = require('../utils/db')
+const { inactiveFeaturesFromSnapshot } = require('../services/versionDemandSnapshot')
 const MatrixPackage = require('./MatrixPackage')
 const MatrixPackageReviewPlan = require('./MatrixPackageReviewPlan')
 const MatrixPackageSideNote = require('./MatrixPackageSideNote')
@@ -238,6 +239,7 @@ function mapRow(row) {
     release_type: row.release_type || '',
     release_type_name: releaseType?.name || row.release_type || '',
     release_type_color: releaseType?.color || 'default',
+    regression_status: row.regression_status || 'PENDING',
     release_status: row.release_status || '',
     release_status_name: releaseStatus?.name || row.release_status || '',
     release_status_color: releaseStatus?.color || 'default',
@@ -345,6 +347,12 @@ function buildWhere(filters = {}) {
   if (releaseStatus) {
     clauses.push('avr.release_status = ?')
     params.push(releaseStatus)
+  }
+
+  const regressionStatus = normalizeOptionalCode(filters.regression_status)
+  if (regressionStatus) {
+    clauses.push('avr.regression_status = ?')
+    params.push(regressionStatus)
   }
 
   const urgencyCode = normalizeOptionalCode(filters.urgency_code)
@@ -462,11 +470,11 @@ async function getByMatrixPackageId(packageId) {
   return mapRow(rows[0])
 }
 
-async function resolveDemandInfo(demandId) {
+async function resolveDemandInfo(demandId, existingDemandId = null) {
   const normalizedDemandId = normalizeText(demandId, 64)
   if (!normalizedDemandId) return { id: '', name: '' }
   const [rows] = await pool.query(
-    `SELECT id, name
+    `SELECT id, name, requires_app_release, status
      FROM work_demands
      WHERE id = ?
      LIMIT 1`,
@@ -476,6 +484,12 @@ async function resolveDemandInfo(demandId) {
     const err = new Error('related_demand_not_found')
     err.statusCode = 400
     err.message = '关联需求不存在'
+    throw err
+  }
+  if (normalizedDemandId !== String(existingDemandId || '').trim()
+      && (!Number(rows[0].requires_app_release) || rows[0].status === 'CANCELLED')) {
+    const err = new Error('只能关联已开启“需要 APP 发版”且未取消的需求')
+    err.statusCode = 400
     throw err
   }
   return {
@@ -812,6 +826,7 @@ const AppVersionRelease = {
          mpv.matrix_package_id,
          mpv.version_number,
          mpv.version_info,
+         mpv.demand_effectiveness_snapshot,
          DATE_FORMAT(mpv.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(mpv.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM app_version_releases avr
@@ -846,6 +861,7 @@ const AppVersionRelease = {
       ),
     ])
     const row = rows[0]
+    const inactiveFeatures = inactiveFeaturesFromSnapshot(row?.demand_effectiveness_snapshot)
     const currentVersion = String(release.app_version || '').trim().toLowerCase()
     const listedIndex = listedRows.findIndex((item) => Number(item.release_id) === Number(releaseId))
     const baseline = listedRows.find((item, index) => {
@@ -859,6 +875,7 @@ const AppVersionRelease = {
           matrix_package_id: Number(row.matrix_package_id),
           version_number: row.version_number || '',
           version_info: row.version_info || '',
+          inactive_features: inactiveFeatures,
           created_at: row.created_at || null,
           updated_at: row.updated_at || null,
           comparison: {
@@ -868,6 +885,41 @@ const AppVersionRelease = {
           },
         }
       : null
+  },
+
+  async updateRegressionStatus(id, status, userId) {
+    const releaseId = toPositiveInt(id)
+    if (!['PENDING', 'PASSED'].includes(status)) {
+      const error = new Error('回归进度不合法')
+      error.statusCode = 400
+      throw error
+    }
+    const operator = await resolveUserInfo(userId)
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      const [[row]] = await connection.query('SELECT * FROM app_version_releases WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [releaseId])
+      if (!row) {
+        await connection.rollback()
+        return null
+      }
+      const before = mapRow(row)
+      const changed = before.regression_status !== status
+      if (changed) {
+        const label = (code) => code === 'PASSED' ? '回归通过' : '待回归'
+        await connection.query(
+          `UPDATE app_version_releases SET regression_status = ?, last_operation_summary = ?, last_operation_user_id = ?, last_operation_user_name = ?, last_operation_at = NOW(), updated_by = ? WHERE id = ?`,
+          [status, `回归进度：${label(before.regression_status)} → ${label(status)}`, userId, operator.name || null, userId, releaseId],
+        )
+      }
+      await connection.commit()
+      return { beforeRelease: before, afterRelease: { ...before, regression_status: status }, changed, operatorName: operator.name || '' }
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
   },
 
   async update(id, payload = {}, userId) {
@@ -914,7 +966,7 @@ const AppVersionRelease = {
       ? await resolveUserInfo(payload.owner_user_id)
       : { id: existing.owner_user_id || null, name: existing.owner_name || '' }
     const relatedDemand = Object.prototype.hasOwnProperty.call(payload, 'related_demand_id')
-      ? await resolveDemandInfo(payload.related_demand_id)
+      ? await resolveDemandInfo(payload.related_demand_id, existing.related_demand_id)
       : { id: existing.related_demand_id || '', name: existing.related_demand_name || '' }
     const previousReleaseInfo = Object.prototype.hasOwnProperty.call(payload, 'previous_release_info')
       ? normalizeText(payload.previous_release_info, 255)
@@ -1020,7 +1072,8 @@ const AppVersionRelease = {
       id: Number(row.id),
       release_request_no: row.release_request_no || '',
       app_version: row.app_version || '',
-      release_status: row.release_status || '',
+      regression_status: row.regression_status || 'PENDING',
+    release_status: row.release_status || '',
       remark: row.remark || '',
       created_at: row.created_at || '',
       applicant_name: row.applicant_display_name || '',

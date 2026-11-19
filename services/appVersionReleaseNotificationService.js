@@ -158,7 +158,10 @@ function buildStatusChangeTitle(release) {
   return `${typePrefix} ${typeText}：APP 发版状态更新${statusSuffix}`
 }
 
-async function listAppReleaseManagers() {
+async function listAppReleaseManagers(includeRegressionManagers = false) {
+  const roleKeys = includeRegressionManagers
+    ? [...APP_RELEASE_MANAGER_ROLE_KEYS, 'APP_VERSION_REGRESSION_MANAGER']
+    : APP_RELEASE_MANAGER_ROLE_KEYS
   const [rows] = await pool.query(
     `SELECT DISTINCT
        u.id,
@@ -169,12 +172,13 @@ async function listAppReleaseManagers() {
        ON ur.user_id = u.id
      INNER JOIN roles r
        ON r.id = ur.role_id
-     WHERE UPPER(COALESCE(r.role_key, '')) IN (${APP_RELEASE_MANAGER_ROLE_KEYS.map(() => '?').join(', ')})
+     WHERE (UPPER(COALESCE(r.role_key, '')) IN (${roleKeys.map(() => '?').join(', ')})
+       ${includeRegressionManagers ? "OR LOWER(TRIM(r.name)) = 'app版本回归管理员'" : ''})
        AND COALESCE(r.enabled, 1) = 1
        AND COALESCE(u.status_code, 'ACTIVE') = 'ACTIVE'
        AND COALESCE(NULLIF(u.feishu_open_id, ''), '') <> ''
      ORDER BY u.id ASC`,
-    APP_RELEASE_MANAGER_ROLE_KEYS,
+    roleKeys,
   )
 
   return (rows || []).map((row) => ({
@@ -250,6 +254,33 @@ async function getDemandGroupTarget(release) {
 const AppVersionReleaseNotificationService = {
   APPLICANT_NOTIFY_STATUS_CODES: Array.from(APPLICANT_NOTIFY_STATUS_CODES),
 
+  async notifyRegressionStatusChanged({ beforeRelease, afterRelease, operatorName } = {}) {
+    if (!afterRelease || beforeRelease?.regression_status === afterRelease.regression_status) {
+      return { success: true, skipped: true }
+    }
+    const managers = await listAppReleaseManagers()
+    const targets = managers.map((manager) => ({ target_type: 'user', target_id: manager.feishu_open_id, target_name: manager.user_name, extra: { user_id: manager.user_id } }))
+    const applicantTarget = await getApplicantTarget(afterRelease)
+    if (applicantTarget && !targets.some((target) => target.target_id === applicantTarget.target_id)) {
+      targets.push(applicantTarget)
+    }
+    if (!targets.length) return { success: true, skipped: true, reason: 'NO_REGRESSION_NOTIFICATION_TARGETS' }
+    const label = (code) => code === 'PASSED' ? '回归通过' : '待回归'
+    return sendNotification({
+      channelType: 'feishu',
+      title: 'APP版本回归进度更新',
+      content: [
+        `发版申请ID：${formatValue(afterRelease.release_request_no || afterRelease.id)}`,
+        `APP：${formatValue(afterRelease.app_name)}`,
+        `版本号：${formatValue(afterRelease.app_version)}`,
+        `回归进度：${label(beforeRelease?.regression_status)} → ${label(afterRelease.regression_status)}`,
+        `操作人：${formatValue(operatorName)}`,
+      ].join('\n'),
+      targets,
+      metadata: { source: 'app_version_release_regression_changed', detail_url: buildAppVersionReleaseUrl(), detail_action_text: '查看APP版本发布' },
+    })
+  },
+
   async notifyApplicationCreated(releases = []) {
     const normalizedReleases = Array.isArray(releases) ? releases.filter(Boolean) : []
     if (normalizedReleases.length === 0) {
@@ -260,7 +291,7 @@ const AppVersionReleaseNotificationService = {
       }
     }
 
-    const managers = await listAppReleaseManagers()
+    const managers = await listAppReleaseManagers(true)
     if (managers.length === 0) {
       return {
         success: true,

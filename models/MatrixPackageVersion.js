@@ -1,4 +1,5 @@
 const pool = require('../utils/db')
+const { snapshotVersion, inactiveFeaturesFromSnapshot } = require('../services/versionDemandSnapshot')
 
 function toPositiveInt(value) {
   const numeric = Number.parseInt(value, 10)
@@ -42,6 +43,7 @@ function mapRow(row) {
     matrix_package_id: Number(row.matrix_package_id),
     version_number: row.version_number || '',
     version_info: row.version_info || '',
+    inactive_features: inactiveFeaturesFromSnapshot(row.demand_effectiveness_snapshot),
     created_at: row.created_at || null,
     updated_at: row.updated_at || null,
   }
@@ -62,15 +64,28 @@ const MatrixPackageVersion = {
       throw error
     }
 
-    await pool.query(
-      `INSERT INTO matrix_package_versions
-       (matrix_package_id, version_number, version_info)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         version_info = VALUES(version_info),
-         updated_at = CURRENT_TIMESTAMP`,
-      [packageId, normalizedVersionNumber, normalizeText(versionInfo, 100000)],
-    )
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      const [demands] = await connection.query('SELECT id, name, operating_app_package_ids FROM work_demands WHERE COALESCE(requires_app_release, 0) = 1 ORDER BY id FOR UPDATE')
+      await connection.query(
+        `INSERT INTO matrix_package_versions
+         (matrix_package_id, version_number, version_info)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           version_info = VALUES(version_info),
+           updated_at = CURRENT_TIMESTAMP`,
+        [packageId, normalizedVersionNumber, normalizeText(versionInfo, 100000)],
+      )
+      const [[version]] = await connection.query('SELECT * FROM matrix_package_versions WHERE matrix_package_id = ? AND version_number = ? FOR UPDATE', [packageId, normalizedVersionNumber])
+      await snapshotVersion(connection, version, demands)
+      await connection.commit()
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
     return this.getByPackageAndNumber(packageId, normalizedVersionNumber)
   },
 
@@ -84,6 +99,7 @@ const MatrixPackageVersion = {
            matrix_package_id,
            version_number,
            version_info,
+           demand_effectiveness_snapshot,
            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
            DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
          FROM matrix_package_versions
@@ -143,6 +159,7 @@ const MatrixPackageVersion = {
          matrix_package_id,
          version_number,
          version_info,
+         demand_effectiveness_snapshot,
          DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM matrix_package_versions
@@ -163,6 +180,7 @@ const MatrixPackageVersion = {
          matrix_package_id,
          version_number,
          version_info,
+         demand_effectiveness_snapshot,
          DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM matrix_package_versions

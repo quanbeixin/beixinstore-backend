@@ -3,6 +3,8 @@ const NotificationEvent = require('../models/NotificationEvent')
 const Work = require('../models/Work')
 const MatrixPackageNotificationService = require('./matrixPackageNotificationService')
 const CulturePushService = require('./culturePushService')
+const DemandReleaseReminderService = require('./demandReleaseReminderService')
+const DemandReleaseSummaryService = require('./demandReleaseSummaryService')
 const { getChinaBusinessDayInfo } = require('../utils/chinaBusinessCalendar')
 
 const SCHEDULE_EVENT_TYPES = new Set(['schedule_hourly', 'schedule_daily', 'schedule_weekly', 'schedule_monthly'])
@@ -506,6 +508,8 @@ async function runTick() {
     }
     await MatrixPackageNotificationService.dispatchScheduledNotifications()
     await CulturePushService.dispatchDueCulturePushes()
+    await DemandReleaseReminderService.dispatchScheduledNotifications()
+    await DemandReleaseSummaryService.dispatchScheduledNotifications()
   } catch (error) {
     console.error('通知调度执行失败:', error)
   } finally {

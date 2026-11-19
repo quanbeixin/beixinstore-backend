@@ -1,4 +1,5 @@
 const pool = require('../utils/db')
+const { backfillSnapshots } = require('../services/versionDemandSnapshot')
 
 const RELEASE_STATUS_META = {
   PENDING_PLAN: { name: '待规划', color: 'magenta' },
@@ -90,6 +91,28 @@ function parseFeatures(value) {
   } catch {
     return []
   }
+}
+
+function parsePackageIds(value) {
+  if (Array.isArray(value)) return value.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+  if (!value) return null
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value
+    return Array.isArray(parsed) ? parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0) : null
+  } catch {
+    return null
+  }
+}
+
+async function hasOperatingAppColumn() {
+  const [[row]] = await pool.query(
+    `SELECT COUNT(*) AS column_count
+     FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'work_demands'
+       AND column_name = 'operating_app_package_ids'`,
+  )
+  return Number(row?.column_count || 0) > 0
 }
 
 function buildReleaseSummary(releases = []) {
@@ -236,6 +259,8 @@ function mapDemandRow(row, packages, versionsByPackageId, releasesByPackageVersi
     status_name: DEMAND_STATUS_META[row.status]?.name || row.status || '',
     status_color: DEMAND_STATUS_META[row.status]?.color || 'default',
     expected_release_date: row.expected_release_date || null,
+    release_without_code_change: Boolean(Number(row.release_without_code_change)),
+    operating_app_package_ids: parsePackageIds(row.operating_app_package_ids),
     coverage_summary: counts,
     package_coverage: packageCoverage,
     release_package_summary: releasePackageSummary.counts,
@@ -244,6 +269,86 @@ function mapDemandRow(row, packages, versionsByPackageId, releasesByPackageVersi
 }
 
 const AppReleaseDemandCoverage = {
+  async listOperatingApps() {
+    const [rows] = await pool.query(
+      `SELECT
+         mp.id AS matrix_package_id,
+         mp.package_name,
+         mp.app_id,
+         avr.app_version AS current_version,
+         mpv.version_info
+       FROM matrix_packages mp
+       LEFT JOIN app_version_releases avr
+         ON avr.id = (
+           SELECT latest.id
+           FROM app_version_releases latest
+           WHERE latest.matrix_package_id = mp.id
+             AND latest.release_status = 'LISTED'
+             AND latest.deleted_at IS NULL
+           ORDER BY
+             CASE WHEN latest.listed_at IS NULL THEN 1 ELSE 0 END ASC,
+             latest.listed_at DESC,
+             latest.updated_at DESC,
+             latest.id DESC
+           LIMIT 1
+         )
+       LEFT JOIN matrix_package_versions mpv
+         ON mpv.matrix_package_id = avr.matrix_package_id
+        AND mpv.version_number = avr.app_version
+       WHERE mp.deleted_at IS NULL
+         AND COALESCE(mp.status_code, '') <> 'BANNED'
+       ORDER BY mp.package_name ASC, mp.id ASC`,
+    )
+    return rows.map((row) => ({
+      matrix_package_id: Number(row.matrix_package_id),
+      package_name: row.package_name || '',
+      app_id: row.app_id || '',
+      current_version: row.current_version || '',
+      features: parseFeatures(row.version_info),
+    }))
+  },
+
+  async saveOperatingApps(demandIdValue, packageIdsValue) {
+    const demandId = normalizeText(demandIdValue, 64)
+    if (!demandId || !Array.isArray(packageIdsValue)) {
+      const err = new Error('需求编号和 APP 选择列表不能为空')
+      err.statusCode = 400
+      throw err
+    }
+    if (!await hasOperatingAppColumn()) {
+      const err = new Error('数据库尚未完成计划运营 APP 迁移，请先执行数据库迁移脚本')
+      err.statusCode = 503
+      throw err
+    }
+    const packageIds = Array.from(new Set(packageIdsValue.map(toPositiveInt).filter(Boolean)))
+    const allowedApps = await this.listOperatingApps()
+    const allowedIds = new Set(allowedApps.map((item) => item.matrix_package_id))
+    if (packageIds.some((id) => !allowedIds.has(id))) {
+      const err = new Error('所选 APP 不存在或已封禁，请刷新后重试')
+      err.statusCode = 400
+      throw err
+    }
+    await backfillSnapshots()
+    const [result] = await pool.query(
+      `UPDATE work_demands
+       SET operating_app_package_ids = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND COALESCE(requires_app_release, 0) = 1`,
+      [JSON.stringify(packageIds), demandId],
+    )
+    if (!result.affectedRows) {
+      const [rows] = await pool.query(
+        `SELECT id FROM work_demands WHERE id = ? AND COALESCE(requires_app_release, 0) = 1 LIMIT 1`,
+        [demandId],
+      )
+      if (!rows.length) {
+        const err = new Error('需求不存在或未标记需要 APP 发版')
+        err.statusCode = 404
+        throw err
+      }
+    }
+    return packageIds
+  },
+
   async list(filters = {}) {
     const page = Math.max(toPositiveInt(filters.page) || 1, 1)
     const pageSize = Math.min(Math.max(toPositiveInt(filters.pageSize) || 20, 1), 100)
@@ -261,6 +366,8 @@ const AppReleaseDemandCoverage = {
       params.push(status)
     }
     const whereSql = conditions.join(' AND ')
+    const hasOperatingApps = await hasOperatingAppColumn()
+    const operatingAppsColumn = hasOperatingApps ? 'd.operating_app_package_ids' : 'NULL AS operating_app_package_ids'
     const [[countRows], [demandRows], [packageRows], [versionRows], [releaseRows]] = await Promise.all([
       pool.query(`SELECT COUNT(*) AS total FROM work_demands d WHERE ${whereSql}`, params),
       pool.query(
@@ -270,6 +377,8 @@ const AppReleaseDemandCoverage = {
            d.owner_user_id,
            COALESCE(NULLIF(u.real_name, ''), u.username) AS owner_name,
            d.status,
+           d.release_without_code_change,
+           ${operatingAppsColumn},
            DATE_FORMAT(d.expected_release_date, '%Y-%m-%d') AS expected_release_date
          FROM work_demands d
          LEFT JOIN users u ON u.id = d.owner_user_id
@@ -349,8 +458,9 @@ const AppReleaseDemandCoverage = {
       }
     })
 
+    const list = demandRows.map((row) => mapDemandRow(row, packageRows, versionsByPackageId, releasesByPackageVersion, releasesByDemandId))
     return {
-      list: demandRows.map((row) => mapDemandRow(row, packageRows, versionsByPackageId, releasesByPackageVersion, releasesByDemandId)),
+      list,
       page,
       pageSize,
       total: Number(countRows[0]?.total || 0),

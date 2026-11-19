@@ -1,3 +1,4 @@
+const demandReleaseHistory = require('../services/demandReleaseHistory')
 const pool = require('../utils/db')
 const { buildChinaBusinessCalendarRange, getChinaBusinessDayInfo } = require('../utils/chinaBusinessCalendar')
 const {
@@ -2776,6 +2777,7 @@ const Work = {
     cancelledOnly = false,
     excludeCancelled = false,
     expectedReleaseOnly = false,
+    requiresAppReleaseOnly = false,
     orderByExpectedReleaseDate = false,
   } = {}) {
     const offset = (page - 1) * pageSize
@@ -2878,6 +2880,10 @@ const Work = {
     const conditions = [...baseConditions]
     const params = [...baseParams]
 
+    if (requiresAppReleaseOnly) {
+      conditions.push('COALESCE(d.requires_app_release, 0) = 1')
+    }
+
     if (completedOnly) {
       conditions.push("d.status = 'DONE'")
     } else if (cancelledOnly) {
@@ -2947,6 +2953,7 @@ const Work = {
         d.code_branch,
         d.release_note,
         d.business_value_expectation,
+        COALESCE(d.release_without_code_change, 0) AS release_without_code_change,
         COALESCE(d.requires_app_release, 0) AS requires_app_release,
         d.group_chat_mode,
         d.group_chat_id,
@@ -3354,6 +3361,7 @@ const Work = {
          d.code_branch,
          d.release_note,
          d.business_value_expectation,
+         COALESCE(d.release_without_code_change, 0) AS release_without_code_change,
          COALESCE(d.requires_app_release, 0) AS requires_app_release,
          d.group_chat_mode,
          d.group_chat_id,
@@ -3450,6 +3458,7 @@ const Work = {
     releaseNote = null,
     businessValueExpectation = null,
     requiresAppRelease = false,
+    releaseWithoutCodeChange = false,
     businessGroupCode = null,
     expectedReleaseDate = null,
     expectedReleaseDateSource = null,
@@ -3540,6 +3549,8 @@ const Work = {
         addUserIds: participantRoleUserIds,
       })
 
+      await conn.query('UPDATE work_demands SET release_without_code_change = ? WHERE id = ?', [releaseWithoutCodeChange ? 1 : 0, finalDemandId])
+      await demandReleaseHistory.recordChange(conn, finalDemandId, null, createdBy, 'MANUAL')
       await conn.commit()
       return finalDemandId
     } catch (err) {
@@ -3574,6 +3585,7 @@ const Work = {
       releaseNote = null,
       businessValueExpectation = null,
       requiresAppRelease = false,
+      releaseWithoutCodeChange = false,
       businessGroupCode = null,
       expectedReleaseDate = null,
       expectedReleaseDateSource = null,
@@ -3581,6 +3593,7 @@ const Work = {
       priority,
       description,
       completedAt,
+      operatorUserId = null,
       previousParticipantRoles = [],
       previousParticipantRoleUserMap = {},
     },
@@ -3588,6 +3601,7 @@ const Work = {
     const conn = await pool.getConnection()
     try {
       await conn.beginTransaction()
+      const previousReleaseDate = await demandReleaseHistory.captureDate(conn, demandId)
 
       const normalizedParticipantRoles = normalizeParticipantRoles(participantRoles)
       const normalizedParticipantRoleUserMap = normalizeParticipantRoleUserMap(
@@ -3689,6 +3703,8 @@ const Work = {
         removeUserIds: userIdsToRemove,
       })
 
+      await conn.query('UPDATE work_demands SET release_without_code_change = ? WHERE id = ?', [releaseWithoutCodeChange ? 1 : 0, demandId])
+      await demandReleaseHistory.recordChange(conn, demandId, previousReleaseDate, operatorUserId, 'MANUAL')
       await conn.commit()
       return result.affectedRows
     } catch (err) {
@@ -7962,6 +7978,17 @@ const Work = {
       },
       member_tree: memberTree,
     }
+  },
+
+  async getOwnerItemDailyEntries(ownerUserId, logId, { isSuperAdmin = false } = {}) {
+    const scope = await resolveOwnerScope(ownerUserId, { isSuperAdmin })
+    const log = await this.findLogById(logId)
+    if (!log || (!isSuperAdmin && !(scope.team_member_ids || []).some(id => Number(id) === Number(log.user_id)))) {
+      const error = new Error('仅可查看本人管理范围内的事项')
+      error.statusCode = 403
+      throw error
+    }
+    return this.listDailyEntriesForLog(logId)
   },
 
   async getOwnerWorkbench(ownerUserId, { isSuperAdmin = false, memberUserId = null } = {}) {

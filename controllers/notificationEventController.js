@@ -110,6 +110,16 @@ const receiveEvent = async (req, res) => {
   }
 
   try {
+    if (eventType === 'demand_release_tomorrow_summary') {
+      const Summary = require('../services/demandReleaseSummaryService')
+      if (targetRuleIds.length !== 1) return sendError(res, { message: '请选择一条汇总通知规则进行试发' })
+      const rule = await require('../models/NotificationRule').getById(targetRuleIds[0])
+      if (!rule || rule.scene_code !== eventType) return sendError(res, { message: '通知规则不存在或类型不匹配' })
+      const summary = await Summary.buildEventData(rule.business_line_id)
+      if (!summary.demand_count) return sendSuccess(res, { message: '明天没有待上线需求', data: { processed_count: 0, matched_count: 0, results: [] } })
+      const result = await NotificationEvent.processEvent({ eventType, data: summary, operatorUserId: req.user?.id || null, targetRuleIds, includeDisabled: true })
+      return sendSuccess(res, { message: '汇总通知试发完成', data: result })
+    }
     const useRealDailyReportData =
       eventType === 'daily_report_notify' && data && typeof data === 'object' && data.__use_real_daily_report === true
 

@@ -1,3 +1,4 @@
+const demandReleaseHistory = require('../services/demandReleaseHistory')
 const Work = require('../models/Work')
 const User = require('../models/User')
 const Workflow = require('../models/Workflow')
@@ -1813,6 +1814,7 @@ const listDemands = async (req, res) => {
       excludeCompleted: completedOnly ? false : excludeCompleted,
       excludeCancelled: completedOnly || cancelledOnly ? false : excludeCancelled,
       expectedReleaseOnly,
+      requiresAppReleaseOnly: toBool(req.query.requires_app_release, false),
       orderByExpectedReleaseDate,
     })
 
@@ -2139,6 +2141,7 @@ const getDemandById = async (req, res) => {
     if (!demand) {
       return res.status(404).json({ success: false, message: '需求不存在' })
     }
+    demand.release_date_history = await demandReleaseHistory.list(demandId)
     return res.json({ success: true, data: demand })
   } catch (err) {
     console.error('获取需求详情失败:', err)
@@ -2385,6 +2388,7 @@ const createDemand = async (req, res) => {
   const releaseNote = normalizeText(req.body.release_note, 2000)
   const businessValueExpectation = normalizeText(req.body.business_value_expectation, 2000)
   const requiresAppRelease = toBool(req.body.requires_app_release, false)
+  const releaseWithoutCodeChange = toBool(req.body.release_without_code_change, false)
   const expectedReleaseDateRaw = req.body.expected_release_date
   const expectedReleaseDate = normalizeDate(expectedReleaseDateRaw)
   const status = normalizeStatus(req.body.status)
@@ -2537,6 +2541,7 @@ const createDemand = async (req, res) => {
       releaseNote: releaseNote || null,
       businessValueExpectation: businessValueExpectation || null,
       requiresAppRelease,
+      releaseWithoutCodeChange,
       businessGroupCode,
       expectedReleaseDate: expectedReleaseDate || null,
       status,
@@ -2837,6 +2842,9 @@ const updateDemand = async (req, res) => {
       req.body.requires_app_release === undefined
         ? Boolean(Number(existing.requires_app_release))
         : toBool(req.body.requires_app_release, false)
+    const releaseWithoutCodeChange = req.body.release_without_code_change === undefined
+      ? Boolean(Number(existing.release_without_code_change))
+      : toBool(req.body.release_without_code_change, false)
     let expectedReleaseDate = existing.expected_release_date || null
     if (req.body.expected_release_date !== undefined) {
       const raw = req.body.expected_release_date
@@ -2925,6 +2933,7 @@ const updateDemand = async (req, res) => {
       )
 
     await Work.updateDemand(demandId, {
+      operatorUserId: req.user.id,
       name,
       ownerUserId,
       managementMode,
@@ -2946,6 +2955,7 @@ const updateDemand = async (req, res) => {
       releaseNote,
       businessValueExpectation,
       requiresAppRelease,
+      releaseWithoutCodeChange,
       businessGroupCode,
       expectedReleaseDate,
       expectedReleaseDateSource,
@@ -6854,6 +6864,17 @@ const getOwnerWorkbench = async (req, res) => {
       }
     }
 
+    if (req.query.log_id !== undefined) {
+      const logId = toPositiveInt(req.query.log_id)
+      if (!logId) return res.status(400).json({ success: false, message: 'log_id 无效' })
+      try {
+        const entries = await Work.getOwnerItemDailyEntries(req.user.id, logId, { isSuperAdmin })
+        return res.json({ success: true, data: { daily_entries: entries } })
+      } catch (error) {
+        if (error.statusCode === 403) return res.status(403).json({ success: false, message: error.message })
+        throw error
+      }
+    }
     const data = await Work.getOwnerWorkbench(req.user.id, {
       isSuperAdmin,
       memberUserId: toPositiveInt(req.query.member_user_id),
@@ -6893,6 +6914,16 @@ const getMemberEfficiencyDetail = async (req, res) => {
 
   try {
     const completedOnly = toBool(req.query.completed_only, false)
+    if (req.query.log_id !== undefined) {
+      const logId = toPositiveInt(req.query.log_id)
+      if (!logId) return res.status(400).json({ success: false, message: 'log_id 无效' })
+      const log = await Work.findLogById(logId)
+      if (!log || Number(log.user_id) !== userId) {
+        return res.status(404).json({ success: false, message: '该人员的事项不存在' })
+      }
+      const entries = await Work.listDailyEntriesForLog(logId, { startDate, endDate })
+      return res.json({ success: true, data: { daily_entries: entries } })
+    }
     const data = await Work.getMemberEfficiencyDetail({
       userId,
       startDate,

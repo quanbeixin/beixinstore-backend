@@ -506,9 +506,9 @@ function mapRuleRowLegacy(row) {
   }
 }
 
-async function listCandidateRules(eventType, businessLineId, { ruleIds = [] } = {}) {
+async function listCandidateRules(eventType, businessLineId, { ruleIds = [], includeDisabled = false } = {}) {
   const params = []
-  let whereSql = 'WHERE enabled = 1'
+  let whereSql = includeDisabled && ruleIds.length > 0 ? 'WHERE 1 = 1' : 'WHERE enabled = 1'
 
   const normalizedRuleIds = Array.from(
     new Set(
@@ -1176,7 +1176,7 @@ async function createNotificationLog(payload) {
 }
 
 const NotificationEvent = {
-  async processEvent({ eventType, data = {}, operatorUserId = null, targetRuleIds = [], skipCondition = false }) {
+  async processEvent({ eventType, data = {}, operatorUserId = null, targetRuleIds = [], skipCondition = false, includeDisabled = false }) {
     const normalizedEventType = normalizeText(eventType, 64)
     const businessLineId = data?.business_line_id ?? null
     const normalizedOperatorUserId = toNullableInt(operatorUserId)
@@ -1188,6 +1188,7 @@ const NotificationEvent = {
 
     const candidateRules = await listCandidateRules(normalizedEventType, businessLineId, {
       ruleIds: targetRuleIds,
+      includeDisabled,
     })
     const passedRules = skipCondition
       ? candidateRules
@@ -1238,7 +1239,9 @@ const NotificationEvent = {
       } else {
         const resolvedTargets = MATRIX_PACKAGE_GROUP_EVENT_TYPES.has(String(normalizedEventType || '').toLowerCase())
           ? await resolveMatrixPackageProductionGroupTargets(data)
-          : await resolveTargets(rule, data)
+          : normalizedEventType === 'demand_release_pre_remind'
+            ? await resolveDemandBoundChatTargets(data)
+            : await resolveTargets(rule, data)
         const filteredTargetsResult = excludeOperatorSelfTargets(resolvedTargets, operatorContext, {
           allowSelfTargets: normalizedEventType.startsWith('bug_') || normalizedEventType === 'demand_score_assign',
         })

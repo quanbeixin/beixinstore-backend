@@ -1,3 +1,4 @@
+const demandReleaseHistory = require('./demandReleaseHistory')
 const pool = require('../utils/db')
 
 const SOURCE_AUTO_T = 'AUTO_T'
@@ -224,6 +225,7 @@ async function syncFromFrontendBuildT({ packageId, frontendBuildAt, operatorUser
     const demandId = normalizeText(packageRow?.linked_demand_id, 64)
     const expectedReleaseDate = formatDate(addDays(tParts, 2))
     if (demandId && expectedReleaseDate) {
+      const previousReleaseDate = await demandReleaseHistory.captureDate(conn, demandId)
       await conn.query(
         `UPDATE work_demands
          SET expected_release_date = ?,
@@ -233,6 +235,7 @@ async function syncFromFrontendBuildT({ packageId, frontendBuildAt, operatorUser
            AND (expected_release_date IS NULL OR expected_release_date_source = ?)`,
         [expectedReleaseDate, SOURCE_AUTO_T, demandId, SOURCE_AUTO_T],
       )
+      await demandReleaseHistory.recordChange(conn, demandId, previousReleaseDate, null, 'MATRIX_PACKAGE_SCHEDULE')
     }
 
     await conn.commit()

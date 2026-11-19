@@ -3,6 +3,7 @@ const DeveloperAccount = require('./DeveloperAccount')
 
 const STATUS_DICT_KEY = 'matrix_package_status'
 const PLATFORM_DICT_KEY = 'matrix_package_delivery_platform'
+const PACKAGE_CATEGORY_DICT_KEY = 'package_category'
 const DELIVERY_STATUS_DICT_KEY = 'matrix_package_delivery_status'
 const DELIVERY_CHANNEL_DICT_KEY = 'matrix_package_delivery_channel'
 const PRODUCTION_STAGE_DICT_KEY = 'matrix_package_production_stage'
@@ -131,6 +132,8 @@ function mapRow(row) {
     developer_account_account_id: row.developer_account_account_id || '',
     developer_company_name: row.developer_company_name || '',
     package_name: row.package_name || '',
+    appType: Number(row.app_type || 1),
+    appTypeValue: parseJsonObject(row.app_type_extra).appTypeValue || '',
     app_id: row.app_id || '',
     new_package_version: row.new_package_version || '',
     domain_info: row.domain_info || '',
@@ -233,6 +236,12 @@ function buildWhere(filters = {}) {
   if (statusCode) {
     clauses.push('mp.status_code = ?')
     params.push(statusCode)
+  }
+
+  const packageCategoryCode = normalizeOptionalCode(filters.appType || filters.package_category_code)
+  if (packageCategoryCode) {
+    clauses.push('mp.app_type = ?')
+    params.push(packageCategoryCode)
   }
 
   const statusCodes = String(filters.status_codes || '')
@@ -416,6 +425,9 @@ const MatrixPackage = {
          da.account_id AS developer_account_account_id,
          COALESCE(developerCompanyDict.item_name, da.company_name) AS developer_company_name,
          mp.package_name,
+         mp.app_type,
+         (SELECT category.extra_json FROM config_dict_items category
+          WHERE category.type_key = 'package_category' AND category.item_code = mp.app_type LIMIT 1) AS app_type_extra,
          mp.app_id,
          mp.new_package_version,
          mp.domain_info,
@@ -576,6 +588,9 @@ const MatrixPackage = {
          da.account_id AS developer_account_account_id,
          COALESCE(developerCompanyDict.item_name, da.company_name) AS developer_company_name,
          mp.package_name,
+         mp.app_type,
+         (SELECT category.extra_json FROM config_dict_items category
+          WHERE category.type_key = 'package_category' AND category.item_code = mp.app_type LIMIT 1) AS app_type_extra,
          mp.app_id,
          mp.new_package_version,
          mp.domain_info,
@@ -684,11 +699,12 @@ const MatrixPackage = {
     const normalized = await this.normalizePayload(payload)
     const [result] = await pool.query(
       `INSERT INTO matrix_packages
-       (developer_account_id, package_name, app_id, new_package_version, domain_info, platform, delivery_channel_code, delivery_status_code, has_operated, owner_user_id, owner_name, status_code, production_stage_code, expected_cold_ready_date, expected_cold_ready_date_source, side_check_deadline_at, side_check_deadline_source, latest_progress, production_checklist, created_by, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (developer_account_id, package_name, app_type, app_id, new_package_version, domain_info, platform, delivery_channel_code, delivery_status_code, has_operated, owner_user_id, owner_name, status_code, production_stage_code, expected_cold_ready_date, expected_cold_ready_date_source, side_check_deadline_at, side_check_deadline_source, latest_progress, production_checklist, created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         normalized.developer_account_id,
         normalized.package_name,
+        normalized.appType,
         normalized.app_id,
         normalized.new_package_version,
         normalized.domain_info,
@@ -724,6 +740,7 @@ const MatrixPackage = {
     await pool.query(
       `UPDATE matrix_packages
        SET package_name = ?,
+           app_type = ?,
            app_id = ?,
            new_package_version = ?,
            domain_info = ?,
@@ -746,6 +763,7 @@ const MatrixPackage = {
        WHERE id = ? AND deleted_at IS NULL`,
       [
         normalized.package_name,
+        normalized.appType,
         normalized.app_id,
         normalized.new_package_version,
         normalized.domain_info,
@@ -815,6 +833,18 @@ const MatrixPackage = {
       const err = new Error('package_name_required')
       err.statusCode = 400
       err.message = '矩阵包名称不能为空'
+      throw err
+    }
+
+    const packageCategoryCode = Object.prototype.hasOwnProperty.call(payload, 'appType')
+      ? normalizeOptionalCode(payload.appType)
+      : Object.prototype.hasOwnProperty.call(payload, 'package_category_code')
+        ? normalizeOptionalCode(payload.package_category_code)
+        : normalizeOptionalCode(existing.appType || existing.package_category_code) || '1'
+    if (!/^[1-9]\d{0,8}$/.test(packageCategoryCode || '') || !(await validateDictCode(PACKAGE_CATEGORY_DICT_KEY, packageCategoryCode))) {
+      const err = new Error('package_category_code_invalid')
+      err.statusCode = 400
+      err.message = '应用类型不合法，请从字典选项中选择'
       throw err
     }
 
@@ -963,6 +993,7 @@ const MatrixPackage = {
     return {
       developer_account_id: developerAccountId || null,
       package_name: packageName,
+      appType: Number(packageCategoryCode),
       app_id: appId || null,
       new_package_version: newPackageVersion || null,
       domain_info: domainInfo || null,

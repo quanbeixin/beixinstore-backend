@@ -451,6 +451,12 @@ function buildMarkdownMessage({ content }) {
   }
 
   let md = String(raw)
+  // 保留飞书卡片的合法@标签，避免被富文本清理逻辑删除。
+  const mentions = []
+  md = md.replace(/<at id=(ou_[a-zA-Z0-9_-]+)><\/at>/g, (tag) => {
+    mentions.push(tag)
+    return `FEISHUMENTIONTOKEN${mentions.length - 1}END`
+  })
 
   // Normalize line breaks
   md = md.replace(/<br\s*\/?>(\s*)/gi, '\n')
@@ -489,6 +495,7 @@ function buildMarkdownMessage({ content }) {
 
   // Decode entities
   md = decodeHtmlEntities(md)
+  md = md.replace(/FEISHUMENTIONTOKEN(\d+)END/g, (token, index) => mentions[Number(index)] || token)
 
   return normalizeMarkdownForFeishu(md)
 }

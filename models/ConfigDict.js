@@ -108,14 +108,29 @@ const ConfigDict = {
     return result.insertId
   },
 
-  async updateItem(id, { itemName, sortOrder = 0, enabled = 1, color = null, remark = null, extraJson = null }) {
-    const [result] = await pool.query(
-      `UPDATE config_dict_items
-       SET item_name = ?, sort_order = ?, enabled = ?, color = ?, remark = ?, extra_json = ?
-       WHERE id = ?`,
-      [itemName, sortOrder, enabled, color, remark, extraJson, id],
-    )
-    return result.affectedRows
+  async updateItem(id, { itemCode, itemName, sortOrder = 0, enabled = 1, color = null, remark = null, extraJson = null }) {
+    const conn = await pool.getConnection()
+    try {
+      await conn.beginTransaction()
+      const [rows] = await conn.query('SELECT type_key, item_code FROM config_dict_items WHERE id = ? FOR UPDATE', [id])
+      if (!rows.length) { await conn.commit(); return 0 }
+      const existing = rows[0]
+      const nextCode = itemCode === undefined ? existing.item_code : itemCode
+      const [result] = await conn.query(
+        `UPDATE config_dict_items
+         SET item_code = ?, item_name = ?, sort_order = ?, enabled = ?, color = ?, remark = ?, extra_json = ?
+         WHERE id = ?`,
+        [nextCode, itemName, sortOrder, enabled, color, remark, extraJson, id],
+      )
+      if (existing.type_key === 'package_category' && nextCode !== existing.item_code) {
+        await conn.query('UPDATE matrix_packages SET app_type = ? WHERE app_type = ?', [nextCode, existing.item_code])
+      }
+      await conn.commit()
+      return result.affectedRows
+    } catch (error) {
+      await conn.rollback()
+      throw error
+    } finally { conn.release() }
   },
 
   async deleteItem(id) {

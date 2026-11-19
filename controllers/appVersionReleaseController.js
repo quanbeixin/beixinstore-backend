@@ -35,6 +35,24 @@ async function listAppReleaseDemandCoverage(req, res) {
   }
 }
 
+async function listAppReleaseOperatingApps(req, res) {
+  try {
+    const data = await AppReleaseDemandCoverage.listOperatingApps()
+    return res.json({ success: true, data })
+  } catch (error) {
+    return handleError(res, error, '获取计划运营 APP 失败')
+  }
+}
+
+async function saveAppReleaseOperatingApps(req, res) {
+  try {
+    const data = await AppReleaseDemandCoverage.saveOperatingApps(req.params.id, req.body?.matrix_package_ids)
+    return res.json({ success: true, message: '计划运营 APP 已保存', data })
+  } catch (error) {
+    return handleError(res, error, '保存计划运营 APP 失败')
+  }
+}
+
 async function listGroupedAppVersionReleases(req, res) {
   try {
     const data = await AppVersionRelease.listGrouped(req.query || {})
@@ -93,6 +111,26 @@ async function mergeAppVersionRelease(req, res) {
   }
 }
 
+async function updateAppVersionReleaseRegression(req, res) {
+  try {
+    const result = await AppVersionRelease.updateRegressionStatus(req.params.id, req.body?.regression_status, req.user.id)
+    if (!result) return res.status(404).json({ success: false, message: 'APP发版记录不存在' })
+    let notificationFailed = false
+    if (result.changed) {
+      try {
+        const notification = await AppVersionReleaseNotificationService.notifyRegressionStatusChanged(result)
+        notificationFailed = notification?.success === false || notification?.partial_failed === true || notification?.reason === 'NO_REGRESSION_NOTIFICATION_TARGETS'
+      } catch (error) {
+        console.error('发送回归进度通知失败', error)
+        notificationFailed = true
+      }
+    }
+    return res.json({ success: true, data: result.afterRelease, notification_failed: notificationFailed })
+  } catch (error) {
+    return handleError(res, error, '更新回归进度失败')
+  }
+}
+
 async function updateAppVersionRelease(req, res) {
   try {
     const beforeRelease = await AppVersionRelease.getById(req.params.id)
@@ -145,8 +183,11 @@ async function deleteAppVersionRelease(req, res) {
 }
 
 module.exports = {
+  updateAppVersionReleaseRegression,
   createAppVersionReleaseApplications,
   listAppReleaseDemandCoverage,
+  listAppReleaseOperatingApps,
+  saveAppReleaseOperatingApps,
   listAppVersionReleaseSyncTargets,
   getAppVersionReleaseVersionInfo,
   listGroupedAppVersionReleases,

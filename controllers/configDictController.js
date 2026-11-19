@@ -159,8 +159,8 @@ const createDictItem = async (req, res) => {
     return res.status(400).json({ success: false, message: 'typeKey 不能为空' })
   }
 
-  if (!isValidItemCode(itemCode)) {
-    return res.status(400).json({ success: false, message: 'itemCode 格式不正确（仅支持字母、数字、下划线，需字母开头）' })
+  if (typeKey === 'package_category' ? !/^[1-9]\d{0,8}$/.test(itemCode) : !isValidItemCode(itemCode)) {
+    return res.status(400).json({ success: false, message: typeKey === 'package_category' ? '应用类型编码必须为正整数' : 'itemCode 格式不正确（仅支持字母、数字、下划线，需字母开头）' })
   }
 
   if (!itemName) {
@@ -187,6 +187,10 @@ const createDictItem = async (req, res) => {
       } catch {
         return res.status(400).json({ success: false, message: 'extraJson 必须是合法 JSON' })
       }
+    }
+
+    if (typeKey === 'package_category' && !normalizeText(JSON.parse(extraJsonRaw || '{}')?.appTypeValue)) {
+      return res.status(400).json({ success: false, message: '应用类型必须填写 appTypeValue' })
     }
 
     const itemId = await ConfigDict.createItem({
@@ -235,7 +239,21 @@ const updateDictItem = async (req, res) => {
       return res.status(404).json({ success: false, message: '字典项不存在' })
     }
 
+    if (existing.type_key === 'package_category' && !normalizeText(JSON.parse(extraJsonRaw || '{}')?.appTypeValue)) {
+      return res.status(400).json({ success: false, message: '应用类型必须填写 appTypeValue' })
+    }
+
+    const itemCode = req.body.itemCode === undefined ? existing.item_code : normalizeText(req.body.itemCode).toUpperCase()
+    if (existing.type_key === 'package_category' ? !/^[1-9]\d{0,8}$/.test(itemCode) : !isValidItemCode(itemCode)) {
+      return res.status(400).json({ success: false, message: existing.type_key === 'package_category' ? '应用类型编码必须为正整数' : 'itemCode 格式不正确（仅支持字母、数字、下划线，需字母开头）' })
+    }
+    const duplicated = await ConfigDict.getItemByCode(existing.type_key, itemCode)
+    if (duplicated && Number(duplicated.id) !== itemId) {
+      return res.status(409).json({ success: false, message: '同一字典类型下 itemCode 已存在，请使用其他编码' })
+    }
+
     await ConfigDict.updateItem(itemId, {
+      itemCode,
       itemName,
       sortOrder: normalizeNumber(req.body.sortOrder, existing.sort_order),
       enabled: normalizeBool(req.body.enabled, existing.enabled),
@@ -247,6 +265,9 @@ const updateDictItem = async (req, res) => {
     const updated = await ConfigDict.getItemById(itemId)
     return res.json({ success: true, message: '更新成功', data: updated })
   } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ success: false, message: '同一字典类型下 itemCode 已存在，请使用其他编码' })
+    }
     console.error('更新字典项失败:', err)
     return res.status(500).json({ success: false, message: '服务器错误' })
   }

@@ -1,3 +1,4 @@
+const demandReleaseHistory = require('../services/demandReleaseHistory')
 const pool = require('../utils/db')
 const {
   normalizeTemplateGraph,
@@ -668,6 +669,7 @@ async function refreshInstanceProgressState(conn, instance, demandId, instanceRo
     [INSTANCE_STATUS.DONE, instance.id],
   )
 
+  const previousReleaseDate = await demandReleaseHistory.captureDate(conn, demandId)
   await conn.query(
     `UPDATE work_demands
      SET status = CASE WHEN status = 'CANCELLED' THEN status ELSE 'DONE' END,
@@ -679,6 +681,8 @@ async function refreshInstanceProgressState(conn, instance, demandId, instanceRo
      WHERE id = ?`,
     [demandId],
   )
+
+  await demandReleaseHistory.recordChange(conn, demandId, previousReleaseDate, null, 'WORKFLOW_COMPLETED')
 
   return {
     status: INSTANCE_STATUS.DONE,

@@ -110,6 +110,10 @@ function validateRulePayload(body, { requireRuleCode = true } = {}) {
   }
 
   const conditionConfig = normalizeJsonInput(body.condition_config_json, null)
+  if (sceneCode === 'demand_release_tomorrow_summary' &&
+      (receiverType !== 'chat' || !Array.isArray(receiverConfig.chat_ids) || receiverConfig.chat_ids.length !== 1)) {
+    return { message: '明天待上线需求内容通知需要选择一个飞书接收群', code: 'VALIDATION_ERROR' }
+  }
   if (conditionConfig === undefined) return { message: 'condition_config_json 必须是合法 JSON', code: 'VALIDATION_ERROR' }
   if (conditionConfig !== null && (typeof conditionConfig !== 'object' || Array.isArray(conditionConfig))) {
     return { message: 'condition_config_json 仅支持 JSON 对象或 null', code: 'VALIDATION_ERROR' }
