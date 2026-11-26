@@ -328,13 +328,25 @@ const AppReleaseDemandCoverage = {
       err.statusCode = 400
       throw err
     }
-    await backfillSnapshots()
-    const [result] = await pool.query(
-      `UPDATE work_demands
-       SET operating_app_package_ids = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND COALESCE(requires_app_release, 0) = 1`,
-      [JSON.stringify(packageIds), demandId],
-    )
+    const connection = await pool.getConnection()
+    let result
+    try {
+      await connection.beginTransaction()
+      await backfillSnapshots(connection)
+      const [updateResult] = await connection.query(
+        `UPDATE work_demands
+         SET operating_app_package_ids = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND COALESCE(requires_app_release, 0) = 1`,
+        [JSON.stringify(packageIds), demandId],
+      )
+      result = updateResult
+      await connection.commit()
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
     if (!result.affectedRows) {
       const [rows] = await pool.query(
         `SELECT id FROM work_demands WHERE id = ? AND COALESCE(requires_app_release, 0) = 1 LIMIT 1`,

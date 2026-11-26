@@ -2928,6 +2928,23 @@ const Work = {
         d.created_at DESC,
         d.id DESC`
       : `ORDER BY d.created_at DESC, d.id DESC`
+    // Select the page before aggregating work logs and workflow data. Otherwise
+    // every page request materializes aggregates for the entire demand pool.
+    const [pageRows] = await pool.query(
+      `SELECT d.id FROM work_demands d WHERE ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
+      [...params, pageSize, offset],
+    )
+    const pageDemandIds = pageRows.map((row) => row.id)
+    const listParams = []
+    const pageScope = (column) => {
+      if (pageDemandIds.length === 0) return '1 = 0'
+      listParams.push(...pageDemandIds)
+      return `${column} IN (${pageDemandIds.map(() => '?').join(', ')})`
+    }
+    const pageScheduleSql = () => DEMAND_NODE_SCHEDULE_FALLBACK_SQL.replace(
+      'wl.demand_id IS NOT NULL',
+      pageScope('wl.demand_id'),
+    )
     const listSql = `
       SELECT
         d.id,
@@ -3011,10 +3028,10 @@ const Work = {
         LEFT JOIN wf_process_instance_nodes n
           ON n.instance_id = x.id
          AND n.node_key = x.current_node_key
-        LEFT JOIN (${DEMAND_NODE_SCHEDULE_FALLBACK_SQL}) ns_node
+        LEFT JOIN (${pageScheduleSql()}) ns_node
           ON ns_node.demand_id = x.biz_id
          AND ns_node.normalized_phase_key = UPPER(TRIM(COALESCE(x.current_node_key, '')))
-        LEFT JOIN (${DEMAND_NODE_SCHEDULE_FALLBACK_SQL}) ns_phase
+        LEFT JOIN (${pageScheduleSql()}) ns_phase
           ON ns_phase.demand_id = x.biz_id
          AND ns_phase.normalized_phase_key = UPPER(TRIM(COALESCE(n.phase_key, '')))
         LEFT JOIN config_dict_items pdi_phase
@@ -3027,6 +3044,7 @@ const Work = {
           SELECT biz_id, MAX(id) AS latest_instance_id
           FROM wf_process_instances
           WHERE biz_type = 'DEMAND'
+            AND ${pageScope('biz_id')}
             AND status <> 'TERMINATED'
           GROUP BY biz_id
         ) latest
@@ -3035,6 +3053,7 @@ const Work = {
       LEFT JOIN (
         SELECT demand_id, COUNT(*) AS member_count
         FROM project_members
+        WHERE ${pageScope('demand_id')}
         GROUP BY demand_id
       ) pm2 ON pm2.demand_id = d.id
       LEFT JOIN (
@@ -3043,7 +3062,7 @@ const Work = {
           SUM(personal_estimate_hours) AS total_personal_estimate_hours,
           SUM(actual_hours) AS total_actual_hours
         FROM work_logs
-        WHERE demand_id IS NOT NULL
+        WHERE ${pageScope('demand_id')}
         GROUP BY demand_id
       ) ta ON ta.demand_id = d.id
       LEFT JOIN (
@@ -3188,7 +3207,7 @@ const Work = {
             1
           ) AS test_notify_stage_estimated_hours
         FROM work_logs wl
-        WHERE wl.demand_id IS NOT NULL
+        WHERE ${pageScope('wl.demand_id')}
           AND COALESCE(wl.log_status, 'IN_PROGRESS') <> 'CANCELLED'
         GROUP BY wl.demand_id
       ) phase_est ON phase_est.demand_id = d.id
@@ -3198,17 +3217,16 @@ const Work = {
         INNER JOIN (
           SELECT demand_id, MAX(id) AS max_id
           FROM work_logs
-          WHERE demand_id IS NOT NULL
+          WHERE ${pageScope('demand_id')}
           GROUP BY demand_id
         ) l2 ON l1.id = l2.max_id
       ) lr ON lr.demand_id = d.id
-      WHERE ${whereSql}
-      ${orderSql}
-      LIMIT ? OFFSET ?`
+      WHERE ${pageScope('d.id')}
+      ${orderSql}`
 
     let rows = []
     try {
-      const [queryRows] = await pool.query(listSql, [...params, pageSize, offset])
+      const [queryRows] = await pool.query(listSql, listParams)
       rows = queryRows
     } catch (err) {
       const missingBusinessValue = isMissingSpecificColumnError(err, [
@@ -3226,7 +3244,7 @@ const Work = {
           'COALESCE(d.requires_app_release, 0) AS requires_app_release,',
           '0 AS requires_app_release,',
         )
-      const [fallbackRows] = await pool.query(fallbackListSql, [...params, pageSize, offset])
+      const [fallbackRows] = await pool.query(fallbackListSql, listParams)
       rows = fallbackRows
     }
     const [

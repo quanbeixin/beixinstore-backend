@@ -73,26 +73,76 @@ function buildSnapshot(versionInfo, packageId, demands, previous = []) {
   return [...existing.values()]
 }
 
-async function snapshotVersion(connection, row, demands) {
-  const snapshot = buildSnapshot(row.version_info, row.matrix_package_id, demands, readSnapshot(row.demand_effectiveness_snapshot))
-  await connection.query('UPDATE matrix_package_versions SET demand_effectiveness_snapshot = ?, updated_at = updated_at WHERE id = ?', [JSON.stringify(snapshot), row.id])
-  return snapshot
+async function loadDemands(connection, lock = false) {
+  const [demands] = await connection.query(
+    `SELECT id, name, operating_app_package_ids FROM work_demands
+     WHERE COALESCE(requires_app_release, 0) = 1 ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+  )
+  return demands
 }
 
-async function backfillSnapshots() {
-  const connection = await pool.getConnection()
+// Reads never change a frozen version. Unlisted versions use today's plan.
+async function resolveInactiveFeatures(rows, connection = pool) {
+  const demands = rows.some((row) => !row.demand_effectiveness_frozen_at)
+    ? await loadDemands(connection)
+    : []
+  return rows.map((row) => inactiveFeaturesFromSnapshot(
+    row.demand_effectiveness_frozen_at
+      ? row.demand_effectiveness_snapshot
+      : buildSnapshot(row.version_info, row.matrix_package_id, demands),
+  ))
+}
+
+async function freezeVersion(connection, packageId, versionNumber, demands) {
+  const [versions] = await connection.query(
+    `SELECT * FROM matrix_package_versions
+     WHERE matrix_package_id = ? AND version_number = ? FOR UPDATE`,
+    [packageId, versionNumber],
+  )
+  const row = versions[0]
+  // A version listed once stays frozen, even if the release status changes later.
+  if (!row || row.demand_effectiveness_frozen_at) return
+  const snapshot = buildSnapshot(row.version_info, row.matrix_package_id, demands)
+  await connection.query(
+    `UPDATE matrix_package_versions SET demand_effectiveness_snapshot = ?,
+     demand_effectiveness_frozen_at = NOW(), updated_at = updated_at WHERE id = ?`,
+    [JSON.stringify(snapshot), row.id],
+  )
+}
+
+// Compatibility backfill for historical listed versions without a snapshot.
+// Existing snapshots are retained because past plans cannot be reconstructed.
+async function backfillSnapshots(connection = null) {
+  const conn = connection || await pool.getConnection()
   try {
-    await connection.beginTransaction()
-    const [demands] = await connection.query('SELECT id, name, operating_app_package_ids FROM work_demands WHERE COALESCE(requires_app_release, 0) = 1 ORDER BY id FOR UPDATE')
-    const [versions] = await connection.query('SELECT id, matrix_package_id, version_info, demand_effectiveness_snapshot FROM matrix_package_versions WHERE demand_effectiveness_snapshot IS NULL FOR UPDATE')
-    for (const version of versions) await snapshotVersion(connection, version, demands)
-    await connection.commit()
+    if (!connection) await conn.beginTransaction()
+    const demands = await loadDemands(conn, true)
+    const [versions] = await conn.query(
+      `SELECT v.* FROM matrix_package_versions v
+       WHERE v.demand_effectiveness_frozen_at IS NULL
+         AND EXISTS (SELECT 1 FROM app_version_releases r
+           WHERE r.matrix_package_id = v.matrix_package_id
+             AND r.app_version = v.version_number
+             AND (r.release_status = 'LISTED' OR r.listed_at IS NOT NULL))
+       FOR UPDATE`,
+    )
+    for (const row of versions) {
+      const snapshot = row.demand_effectiveness_snapshot == null
+        ? buildSnapshot(row.version_info, row.matrix_package_id, demands)
+        : readSnapshot(row.demand_effectiveness_snapshot)
+      await conn.query(
+        `UPDATE matrix_package_versions SET demand_effectiveness_snapshot = ?,
+         demand_effectiveness_frozen_at = NOW(), updated_at = updated_at WHERE id = ?`,
+        [JSON.stringify(snapshot), row.id],
+      )
+    }
+    if (!connection) await conn.commit()
     return versions.length
   } catch (error) {
-    await connection.rollback()
+    if (!connection) await conn.rollback()
     throw error
   } finally {
-    connection.release()
+    if (!connection) conn.release()
   }
 }
 
@@ -100,4 +150,4 @@ function inactiveFeaturesFromSnapshot(value) {
   return readSnapshot(value).filter((item) => item.effective === false).map((item) => item.feature)
 }
 
-module.exports = { buildSnapshot, snapshotVersion, backfillSnapshots, inactiveFeaturesFromSnapshot }
+module.exports = { buildSnapshot, loadDemands, resolveInactiveFeatures, freezeVersion, backfillSnapshots, inactiveFeaturesFromSnapshot }

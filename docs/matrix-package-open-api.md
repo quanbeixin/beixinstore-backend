@@ -134,6 +134,14 @@ curl \
         "description": "包ID（应用ID）",
         "value": "com.example.app"
       },
+      "appType": {
+        "description": "应用类型编码",
+        "value": 1
+      },
+      "appTypeValue": {
+        "description": "应用类型值",
+        "value": "A1"
+      },
       "domain_info": {
         "description": "域名信息",
         "value": "photora.lol"
@@ -222,6 +230,8 @@ curl \
 |------|-------------|------|
 | `package_id` | 矩阵包记录ID | 系统内部矩阵包记录 ID |
 | `package_name` | 矩阵包名 | 矩阵包名称 |
+| `appType` | 应用类型编码 | `value` 为数字编码，如 1、2、3；默认 A1 对应 1。读取 `data[i].appType.value` |
+| `appTypeValue` | 应用类型值 | `value` 为字典扩展字段 `appTypeValue`，当前为 A1、CHATBOT、SEO；读取 `data[i].appTypeValue.value`。后续新增类别动态读取，缺少字典映射时为空字符串 |
 | `app_id` | 包ID（应用ID） | 应用包 ID |
 | `domain_info` | 域名信息 | 矩阵包域名 |
 | `delivery_platform` | 投放平台 | 返回平台编码数组，如 `["META", "GOOGLE"]` |
@@ -325,7 +335,7 @@ curl \
 | 字段 | description |
 |------|-------------|
 | `appOrigin` | appOrigin |
-| `contactEmail` | 联系邮箱 |
+| `contactEmail` | 联系邮箱，读取保存值，支持在详情页手动修改；历史包默认 `contact@域名`，新包默认 `contact@help.域名`。之后不随域名或生成规则变更 |
 | `privacyPolicyUrl` | 隐私政策网址 |
 | `termsUrl` | 服务条款网址 |
 | `dataDeletionUrl` | 数据删除说明网址 |
@@ -344,7 +354,7 @@ curl \
 
 说明：`prodGooglePayPackageName` 按包ID（应用ID）自动生成；`testGooglePayPackageName` 为包ID（应用ID）后追加 `.test`。
 
-说明：`contactEmail` / `officialEmail` / `privacyPolicyUrl` / `termsUrl` / `dataDeletionUrl` 为系统自动生成字段；URL 中的包名前缀沿用 H5 地址规则，统一转小写并移除不符合规则的字符。
+说明：`contactEmail` 为保存的联系邮箱，不再动态生成。`officialEmail` / `privacyPolicyUrl` / `termsUrl` / `dataDeletionUrl` 为系统自动生成字段；URL 中的包名前缀沿用 H5 地址规则，统一转小写并移除不符合规则的字符。
 
 ### 11.4 设计侧补充
 

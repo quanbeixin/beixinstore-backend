@@ -1,5 +1,5 @@
 const pool = require('../utils/db')
-const { snapshotVersion, inactiveFeaturesFromSnapshot } = require('../services/versionDemandSnapshot')
+const { loadDemands, resolveInactiveFeatures, freezeVersion } = require('../services/versionDemandSnapshot')
 
 function toPositiveInt(value) {
   const numeric = Number.parseInt(value, 10)
@@ -36,14 +36,14 @@ function resolveVersionStatus({ versionNumber, releaseStatuses, latestListedVers
   return VERSION_STATUS.HISTORICAL
 }
 
-function mapRow(row) {
+function mapRow(row, inactiveFeatures = []) {
   if (!row) return null
   return {
     id: Number(row.id),
     matrix_package_id: Number(row.matrix_package_id),
     version_number: row.version_number || '',
     version_info: row.version_info || '',
-    inactive_features: inactiveFeaturesFromSnapshot(row.demand_effectiveness_snapshot),
+    inactive_features: inactiveFeatures,
     created_at: row.created_at || null,
     updated_at: row.updated_at || null,
   }
@@ -67,7 +67,7 @@ const MatrixPackageVersion = {
     const connection = await pool.getConnection()
     try {
       await connection.beginTransaction()
-      const [demands] = await connection.query('SELECT id, name, operating_app_package_ids FROM work_demands WHERE COALESCE(requires_app_release, 0) = 1 ORDER BY id FOR UPDATE')
+      const demands = await loadDemands(connection, true)
       await connection.query(
         `INSERT INTO matrix_package_versions
          (matrix_package_id, version_number, version_info)
@@ -77,8 +77,13 @@ const MatrixPackageVersion = {
            updated_at = CURRENT_TIMESTAMP`,
         [packageId, normalizedVersionNumber, normalizeText(versionInfo, 100000)],
       )
-      const [[version]] = await connection.query('SELECT * FROM matrix_package_versions WHERE matrix_package_id = ? AND version_number = ? FOR UPDATE', [packageId, normalizedVersionNumber])
-      await snapshotVersion(connection, version, demands)
+      // A late upload for an already listed release must also freeze its plan.
+      const [listed] = await connection.query(
+        `SELECT id FROM app_version_releases WHERE matrix_package_id = ? AND app_version = ?
+         AND (release_status = 'LISTED' OR listed_at IS NOT NULL) LIMIT 1`,
+        [packageId, normalizedVersionNumber],
+      )
+      if (listed.length) await freezeVersion(connection, packageId, normalizedVersionNumber, demands)
       await connection.commit()
     } catch (error) {
       await connection.rollback()
@@ -100,6 +105,7 @@ const MatrixPackageVersion = {
            version_number,
            version_info,
            demand_effectiveness_snapshot,
+           demand_effectiveness_frozen_at,
            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
            DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
          FROM matrix_package_versions
@@ -131,8 +137,9 @@ const MatrixPackageVersion = {
         ?.app_version,
     )
 
+    const inactiveFeatures = await resolveInactiveFeatures(versionRows)
     return versionRows.map((row, index) => {
-      const version = mapRow(row)
+      const version = mapRow(row, inactiveFeatures[index])
       const versionKey = normalizeVersionKey(version.version_number)
       const status = resolveVersionStatus({
         versionNumber: versionKey,
@@ -160,6 +167,7 @@ const MatrixPackageVersion = {
          version_number,
          version_info,
          demand_effectiveness_snapshot,
+         demand_effectiveness_frozen_at,
          DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM matrix_package_versions
@@ -167,7 +175,8 @@ const MatrixPackageVersion = {
        LIMIT 1`,
       [packageId, normalizedVersionNumber],
     )
-    return mapRow(rows[0])
+    const [inactiveFeatures] = await resolveInactiveFeatures(rows)
+    return mapRow(rows[0], inactiveFeatures)
   },
 
   async getById(matrixPackageId, versionId) {
@@ -181,6 +190,7 @@ const MatrixPackageVersion = {
          version_number,
          version_info,
          demand_effectiveness_snapshot,
+         demand_effectiveness_frozen_at,
          DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM matrix_package_versions
@@ -188,7 +198,8 @@ const MatrixPackageVersion = {
        LIMIT 1`,
       [packageId, id],
     )
-    return mapRow(rows[0])
+    const [inactiveFeatures] = await resolveInactiveFeatures(rows)
+    return mapRow(rows[0], inactiveFeatures)
   },
 }
 

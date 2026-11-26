@@ -1,5 +1,6 @@
 const pool = require('../utils/db')
-const { inactiveFeaturesFromSnapshot } = require('../services/versionDemandSnapshot')
+const { selectVersionComparisonBaseline } = require('../utils/versionComparisonBaseline')
+const { loadDemands, resolveInactiveFeatures, freezeVersion } = require('../services/versionDemandSnapshot')
 const MatrixPackage = require('./MatrixPackage')
 const MatrixPackageReviewPlan = require('./MatrixPackageReviewPlan')
 const MatrixPackageSideNote = require('./MatrixPackageSideNote')
@@ -827,6 +828,7 @@ const AppVersionRelease = {
          mpv.version_number,
          mpv.version_info,
          mpv.demand_effectiveness_snapshot,
+         mpv.demand_effectiveness_frozen_at,
          DATE_FORMAT(mpv.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(mpv.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM app_version_releases avr
@@ -861,14 +863,8 @@ const AppVersionRelease = {
       ),
     ])
     const row = rows[0]
-    const inactiveFeatures = inactiveFeaturesFromSnapshot(row?.demand_effectiveness_snapshot)
-    const currentVersion = String(release.app_version || '').trim().toLowerCase()
-    const listedIndex = listedRows.findIndex((item) => Number(item.release_id) === Number(releaseId))
-    const baseline = listedRows.find((item, index) => {
-      if (String(item.version_number || '').trim().toLowerCase() === currentVersion) return false
-      if (release.release_status === 'LISTED' && listedIndex >= 0) return index > listedIndex
-      return true
-    })
+    const [inactiveFeatures = []] = await resolveInactiveFeatures(rows)
+    const baseline = selectVersionComparisonBaseline(release.app_version, listedRows)
     return row
       ? {
           id: Number(row.id),
@@ -987,46 +983,61 @@ const AppVersionRelease = {
       remark,
     })
 
-    await pool.query(
-      `UPDATE app_version_releases
-       SET release_type = ?,
-           release_status = ?,
-           urgency_code = ?,
-           expected_submit_at = ?,
-           submitted_at = ?,
-           listed_at = ?,
-           owner_user_id = ?,
-           owner_name = ?,
-           related_demand_id = ?,
-           related_demand_name = ?,
-           previous_release_info = ?,
-           remark = ?,
-           last_operation_summary = ?,
-           last_operation_user_id = ?,
-           last_operation_user_name = ?,
-           last_operation_at = NOW(),
-           updated_by = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [
-        releaseType,
-        releaseStatus,
-        urgencyCode,
-        expectedSubmitAt || null,
-        submittedAt || null,
-        listedAt || null,
-        owner.id || null,
-        owner.name || null,
-        relatedDemand.id || null,
-        relatedDemand.name || null,
-        previousReleaseInfo || null,
-        remark || null,
-        operationSummary || null,
-        operator.id || userId || null,
-        operator.name || null,
-        userId || null,
-        releaseId,
-      ],
-    )
+    const connection = await pool.getConnection()
+    try {
+      await connection.beginTransaction()
+      // Use the same lock order as version uploads and plan edits.
+      if (releaseStatus === 'LISTED') {
+        const demands = await loadDemands(connection, true)
+        await freezeVersion(connection, existing.matrix_package_id, existing.app_version, demands)
+      }
+      await connection.query(
+        `UPDATE app_version_releases
+         SET release_type = ?,
+             release_status = ?,
+             urgency_code = ?,
+             expected_submit_at = ?,
+             submitted_at = ?,
+             listed_at = ?,
+             owner_user_id = ?,
+             owner_name = ?,
+             related_demand_id = ?,
+             related_demand_name = ?,
+             previous_release_info = ?,
+             remark = ?,
+             last_operation_summary = ?,
+             last_operation_user_id = ?,
+             last_operation_user_name = ?,
+             last_operation_at = NOW(),
+             updated_by = ?
+         WHERE id = ? AND deleted_at IS NULL`,
+        [
+          releaseType,
+          releaseStatus,
+          urgencyCode,
+          expectedSubmitAt || null,
+          submittedAt || null,
+          listedAt || null,
+          owner.id || null,
+          owner.name || null,
+          relatedDemand.id || null,
+          relatedDemand.name || null,
+          previousReleaseInfo || null,
+          remark || null,
+          operationSummary || null,
+          operator.id || userId || null,
+          operator.name || null,
+          userId || null,
+          releaseId,
+        ],
+      )
+      await connection.commit()
+    } catch (error) {
+      await connection.rollback()
+      throw error
+    } finally {
+      connection.release()
+    }
 
     await syncReviewPlanByReleaseStatus(
       existing,

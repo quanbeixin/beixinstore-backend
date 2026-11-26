@@ -275,7 +275,7 @@ function buildGeneratedOperationValues(row) {
   const packageName = normalizeH5PackageName(row?.package_name)
   const domain = normalizeH5Domain(row?.domain_info)
   return {
-    contactEmail: domain ? `contact@${domain}` : '',
+    contactEmail: row?.contact_email || '',
     officialEmail: domain ? `service@${domain}` : '',
     privacyPolicyUrl: packageName && domain ? `https://${packageName}.app.${domain}/privacy-policy` : '',
     termsUrl: packageName && domain ? `https://${packageName}.app.${domain}/privacy-terms` : '',
@@ -774,6 +774,8 @@ function buildPackageResponse(row, sideNotesByPackageId, productionNodesByPackag
   return {
     package_id: field('矩阵包记录ID', Number(row.id)),
     package_name: field('矩阵包名', row.package_name || ''),
+    appType: field('应用类型编码', Number(row.app_type || 1)),
+    appTypeValue: field('应用类型值', parseJsonObject(row.app_type_extra_json).appTypeValue || ''),
     app_id: field('包ID（应用ID）', row.app_id || ''),
     domain_info: field('域名信息', row.domain_info || ''),
     delivery_platform: field('投放平台', platformCodes),
@@ -852,8 +854,11 @@ async function listOpenMatrixPackages(req, res) {
       `SELECT
          mp.id,
          mp.package_name,
+         mp.app_type,
+         categoryDict.extra_json AS app_type_extra_json,
          mp.app_id,
          mp.domain_info,
+         mp.contact_email,
          mp.platform,
          mp.delivery_channel_code,
          deliveryChannelDict.item_name AS delivery_channel_name,
@@ -878,6 +883,9 @@ async function listOpenMatrixPackages(req, res) {
          DATE_FORMAT(mp.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
          DATE_FORMAT(mp.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
        FROM matrix_packages mp
+       LEFT JOIN config_dict_items categoryDict
+         ON categoryDict.type_key = 'package_category'
+        AND categoryDict.item_code = mp.app_type
        LEFT JOIN users ownerUser
          ON ownerUser.id = mp.owner_user_id
        LEFT JOIN work_demands linkedDemand

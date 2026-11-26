@@ -70,6 +70,9 @@ function buildSyncPayload({ matrixPackage, operationContent, devopsContent, env 
         { attrKey: 'authGoogleClientSecret', attrValue: clientSecret },
         { attrKey: 'payGooglePackageName', attrValue: packageName },
         { attrKey: 'payGoogleKeyContent', attrValue: certificateContent },
+        ...(env === 'prod'
+          ? [{ attrKey: 'matrixCdnHost', attrValue: normalizeText(devopsContent.prodCdnDomainUrl, 2000) }]
+          : []),
       ],
     },
   }

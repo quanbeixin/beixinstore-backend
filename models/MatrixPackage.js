@@ -1,5 +1,6 @@
 const pool = require('../utils/db')
 const DeveloperAccount = require('./DeveloperAccount')
+const { buildContactEmail } = require('../utils/matrixPackageContactEmail')
 
 const STATUS_DICT_KEY = 'matrix_package_status'
 const PLATFORM_DICT_KEY = 'matrix_package_delivery_platform'
@@ -137,6 +138,7 @@ function mapRow(row) {
     app_id: row.app_id || '',
     new_package_version: row.new_package_version || '',
     domain_info: row.domain_info || '',
+    contactEmail: row.contact_email || '',
     platform: row.platform || '',
     platform_codes: normalizePlatformCodes(row.platform),
     delivery_channel_code: row.delivery_channel_code || '',
@@ -431,6 +433,7 @@ const MatrixPackage = {
          mp.app_id,
          mp.new_package_version,
          mp.domain_info,
+         mp.contact_email,
          mp.platform,
          mp.delivery_channel_code,
          deliveryChannelDict.item_name AS delivery_channel_name,
@@ -594,6 +597,7 @@ const MatrixPackage = {
          mp.app_id,
          mp.new_package_version,
          mp.domain_info,
+         mp.contact_email,
          mp.platform,
          mp.delivery_channel_code,
          deliveryChannelDict.item_name AS delivery_channel_name,
@@ -699,8 +703,8 @@ const MatrixPackage = {
     const normalized = await this.normalizePayload(payload)
     const [result] = await pool.query(
       `INSERT INTO matrix_packages
-       (developer_account_id, package_name, app_type, app_id, new_package_version, domain_info, platform, delivery_channel_code, delivery_status_code, has_operated, owner_user_id, owner_name, status_code, production_stage_code, expected_cold_ready_date, expected_cold_ready_date_source, side_check_deadline_at, side_check_deadline_source, latest_progress, production_checklist, created_by, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (developer_account_id, package_name, app_type, app_id, new_package_version, domain_info, contact_email, platform, delivery_channel_code, delivery_status_code, has_operated, owner_user_id, owner_name, status_code, production_stage_code, expected_cold_ready_date, expected_cold_ready_date_source, side_check_deadline_at, side_check_deadline_source, latest_progress, production_checklist, created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         normalized.developer_account_id,
         normalized.package_name,
@@ -708,6 +712,7 @@ const MatrixPackage = {
         normalized.app_id,
         normalized.new_package_version,
         normalized.domain_info,
+        buildContactEmail(normalized.domain_info),
         normalized.platform,
         normalized.delivery_channel_code,
         normalized.delivery_status_code,

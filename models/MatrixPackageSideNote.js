@@ -191,7 +191,7 @@ const MatrixPackageSideNote = {
       [matrixPackage.id],
     )
 
-    return rows.map(mapRow)
+    return rows.map((row) => ({ ...mapRow(row), ...(row.note_type === 'OPERATION' ? { contactEmail: matrixPackage.contactEmail } : {}) }))
   },
 
   async saveBatch(packageId, notes = [], userId) {
@@ -287,6 +287,14 @@ const MatrixPackageSideNote = {
       ? payload.fields
       : null
     const hasOwner = Object.prototype.hasOwnProperty.call(payload || {}, 'owner_user_id')
+    const hasContactEmail = normalizedType === 'OPERATION' && fields && Object.prototype.hasOwnProperty.call(fields, 'contactEmail')
+    const contactEmail = hasContactEmail ? String(fields.contactEmail ?? '').trim() : ''
+    if (hasContactEmail && (contactEmail.length > 320 || (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)))) {
+      const err = new Error('联系邮箱格式不正确')
+      err.statusCode = 400
+      throw err
+    }
+    if (hasContactEmail) fields.contactEmail = contactEmail
     const hasExpectedDate = Object.prototype.hasOwnProperty.call(payload || {}, 'expected_delivery_date')
     const hasExpectedDateSource = Object.prototype.hasOwnProperty.call(payload || {}, 'expected_delivery_date_source')
 
@@ -322,7 +330,10 @@ const MatrixPackageSideNote = {
         ? normalizeScheduleSource(payload.expected_delivery_date_source)
         : (existing.expected_delivery_date_source || null))
 
-    await pool.query(
+    const conn = await pool.getConnection()
+    try {
+      await conn.beginTransaction()
+      await conn.query(
       `INSERT INTO matrix_package_side_notes
        (package_id, note_type, content, owner_user_id, owner_name, expected_delivery_date, expected_delivery_date_source, created_by, updated_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -345,8 +356,15 @@ const MatrixPackageSideNote = {
         userId || null,
         userId || null,
       ],
-    )
-
+      )
+      if (hasContactEmail) {
+        await conn.query('UPDATE matrix_packages SET contact_email = ?, updated_by = ? WHERE id = ? AND deleted_at IS NULL', [contactEmail, userId || null, matrixPackage.id])
+      }
+      await conn.commit()
+    } catch (error) {
+      await conn.rollback()
+      throw error
+    } finally { conn.release() }
     return this.listByPackageId(matrixPackage.id)
   },
 
